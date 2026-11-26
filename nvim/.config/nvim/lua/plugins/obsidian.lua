@@ -1,257 +1,182 @@
+-- Only hand obsidian.nvim workspaces that currently exist. The capture-ss
+-- vault lives on /Volumes/LOCUS, which is not always mounted; without this
+-- filter obsidian.nvim logs "Skipping workspace ... path does not exist" on
+-- every note.
+local function build_workspaces()
+  local workspaces = {}
+  for _, ws in ipairs(require("config.vaults")) do
+    if vim.fn.isdirectory(vim.fn.expand(ws.path)) == 1 then
+      if ws.name == "capture-ss" then
+        ws = vim.tbl_deep_extend("force", ws, {
+          overrides = {
+            attachments = {
+              folder = "40 - Media",
+            },
+          },
+        })
+      end
+      workspaces[#workspaces + 1] = ws
+    end
+  end
+  return workspaces
+end
+
 return {
-  "epwalsh/obsidian.nvim",
-  version = "*",  -- recommended, use latest release instead of latest commit
+  "obsidian-nvim/obsidian.nvim",
+  version = "3.*",
   lazy = true,
   ft = "markdown",
   config = function(_, opts)
+    opts.workspaces = build_workspaces()
+    if #opts.workspaces == 0 then
+      vim.notify(
+        "obsidian.nvim: no vault found (check lua/config/vaults.lua)",
+        vim.log.levels.WARN
+      )
+      return
+    end
     require("obsidian").setup(opts)
-    -- TickTick-style pickers, done-date toggle and Home.md startup behaviour.
+
+    -- Obsidian's LSP refuses to complete an empty search, so `[[` shows
+    -- nothing until two characters are typed. Allow the empty query: combined
+    -- with completion.min_chars = 0 this makes `[[` list the vault's notes
+    -- immediately, like the Obsidian app. Only refs/new/footnotes consume this
+    -- helper; tags keep their own can_complete.
+    local refs = require("obsidian.completion.refs")
+    if not refs._blink_allow_empty then
+      local original = refs.can_complete
+      refs.can_complete = function(request, ref_opts)
+        ref_opts = vim.tbl_extend("force", ref_opts or {}, { allow_empty = true })
+        return original(request, ref_opts)
+      end
+      refs._blink_allow_empty = true
+    end
+
+    -- TickTick-style pickers, done-date toggle and Home.md helper.
     require("obsidian_tasks").setup()
   end,
-  -- Replace the above line with this if you only want to load obsidian.nvim for markdown files in your vault:
-  -- event = {
-  --   -- If you want to use the home shortcut '~' here you need to call 'vim.fn.expand'.
-  --   -- E.g. "BufReadPre " .. vim.fn.expand "~" .. "/my-vault/*.md"
-  --   -- refer to `:h file-pattern` for more examples
-  --   "BufReadPre path/to/my-vault/*.md",
-  --   "BufNewFile path/to/my-vault/*.md",
-  -- },
-  dependencies = {
-    -- Required.
-    "nvim-lua/plenary.nvim",
-
-    -- see below for full list of optional dependencies 👇
-  },
   init = function()
-    -- Set conceallevel for markdown files (required for obsidian.nvim UI features)
+    -- obsidian.nvim's default buffer keymap includes <C-a>/<C-x>, which would
+    -- shadow the global opencode AI mappings in notes. We install only the
+    -- mappings we want in `callbacks.enter_note` below.
+    vim.g.obsidian_default_keymap = false
+
+    -- Required for obsidian.nvim UI features; render-markdown also uses it.
     vim.api.nvim_create_autocmd("FileType", {
       pattern = "markdown",
       callback = function()
         vim.opt_local.conceallevel = 1
       end,
     })
+
+    -- Global: works in any buffer while the buffer/cwd is inside a vault.
+    -- vault_actions lazy-loads obsidian.nvim and selects the right workspace.
+    vim.keymap.set("n", "<leader>on", function()
+      require("config.vault_actions").new_from_template()
+    end, { desc = "Obsidian: new note from template (vault)" })
   end,
   opts = {
-    -- A list of workspace names, paths, and configuration overrides.
-    -- If you use the Obsidian app, the 'path' of a workspace should generally be
-    -- your vault root (where the `.obsidian` folder is located).
-    -- When obsidian.nvim is loaded by your plugin manager, it will automatically set
-    -- the workspace to the first workspace in the list whose `path` is a parent of the
-    -- current markdown file being edited.
-    workspaces = {
-      require("config.vaults")[1],
-      vim.tbl_deep_extend("force", require("config.vaults")[2], {
-        overrides = {
-          attachments = {
-            img_folder = "40 - Media",
-          },
-        },
-      }),
-    },
+    -- Filled in by build_workspaces() in `config`, so only mounted vaults are
+    -- registered (avoids the missing /Volumes/LOCUS warning).
+    workspaces = {},
 
-    -- Alternatively - and for backwards compatibility - you can set 'dir' to a single path instead of
-    -- 'workspaces'. For example:
-    -- dir = "~/vaults/work",
-
-    -- Optional, if you keep notes in a specific subdirectory of your vault.
     notes_subdir = "00 - Inbox",
-
-    -- Optional, set the log level for obsidian.nvim. This is an integer corresponding to one of the log
-    -- levels defined by "vim.log.levels.*".
+    new_notes_location = "notes_subdir",
     log_level = vim.log.levels.INFO,
 
     daily_notes = {
-      -- Optional, if you keep daily notes in a separate directory.
+      enabled = true,
       folder = "01 - Daily",
-      -- Optional, if you want to change the date format for the ID of daily notes.
+      -- strftime formats still work (the new moment-style parser leaves any
+      -- string containing '%' to os.date).
       date_format = "%Y-%m-%d",
-      -- Optional, if you want to change the date format of the default alias of daily notes.
       alias_format = "%B %-d, %Y",
-      -- Optional, default tags to add to each new daily note created.
       default_tags = { "daily-notes" },
-      -- Optional, if you want to automatically insert a template from your template directory like 'daily.md'
-      template = "Daily Note"
+      template = "Daily Note",
+      -- Old behaviour: a daily note exists for weekends too.
+      workdays_only = false,
     },
 
-    -- Optional, completion of wiki links, local markdown links, and tags using nvim-cmp.
+    -- Completion is served by the built-in obsidian-ls LSP server and
+    -- consumed by blink.cmp's `lsp` source.
     completion = {
-      -- Set to false to disable completion.
-      nvim_cmp = true,
-      -- Trigger completion at 2 chars.
-      min_chars = 2,
+      -- 0 + the allow_empty shim in `config` above makes [[ list notes
+      -- immediately instead of waiting for two typed characters.
+      min_chars = 0,
+      match_case = false,
+      -- [[ suggests existing notes only (like Obsidian's note suggester).
+      -- Unresolved links can still be created by following them.
+      create_new = false,
     },
 
-    -- Optional, configure key mappings. These are the defaults. If you don't want to set any keymappings this
-    -- way then set 'mappings = {}'.
-    mappings = {
-      -- Overrides the 'gf' mapping to work on markdown/wiki links within your vault.
-      ["gf"] = {
-        action = function()
-          return require("obsidian").util.gf_passthrough()
-        end,
-        opts = { noremap = false, expr = true, buffer = true },
-      },
-      -- Toggle check-boxes. Custom toggle appends a ✅ done date like the
-      -- Obsidian Tasks plugin; falls back to obsidian.nvim's plain toggle.
-      ["<leader>ch"] = {
-        action = function()
-          local ok, tasks = pcall(require, "obsidian_tasks")
-          if ok then
-            return tasks.toggle()
-          end
-          return require("obsidian").util.toggle_checkbox()
-        end,
-        opts = { buffer = true, desc = "Toggle checkbox (adds done date)" },
-      },
-      -- Task pickers (from lua/obsidian_tasks.lua). Buffer-local so the
-      -- global <leader>ot (opencode) and <leader>oh (header/source) keep working
-      -- outside vault markdown buffers.
-      ["<leader>tt"] = {
-        action = function()
-          vim.cmd("ObsidianTasksToday")
-        end,
-        opts = { buffer = true, desc = "Tasks: today / overdue" },
-      },
-      ["<leader>ta"] = {
-        action = function()
-          vim.cmd("ObsidianTasksAll")
-        end,
-        opts = { buffer = true, desc = "Tasks: all open" },
-      },
-      ["<leader>ti"] = {
-        action = function()
-          vim.cmd("ObsidianTasksInbox")
-        end,
-        opts = { buffer = true, desc = "Tasks: inbox (no date)" },
-      },
-      ["<leader>td"] = {
-        action = function()
-          vim.cmd("ObsidianTasksDone")
-        end,
-        opts = { buffer = true, desc = "Tasks: last 30 days" },
-      },
-      ["<leader>tw"] = {
-        action = function()
-          local client = require("obsidian").get_client()
-          vim.cmd("edit " .. vim.fn.fnameescape(tostring(client.dir) .. "/Home.md"))
-        end,
-        opts = { buffer = true, desc = "Open Home.md" },
-      },
-      -- Smart action depending on context, either follow link or toggle checkbox.
-      -- Falls back to nvim-cmp confirm if the completion menu is visible.
-      ["<cr>"] = {
-        action = function()
-          local cmp_ok, cmp = pcall(require, "cmp")
-          if cmp_ok and cmp.visible() then
-            return cmp.confirm({ select = true })
-          end
-          local tasks_ok, tasks = pcall(require, "obsidian_tasks")
-          if tasks_ok then
-            return tasks.smart_action()
-          end
-          return require("obsidian").util.smart_action()
-        end,
-        opts = { buffer = true, expr = true },
-      },
-      -- Create a new note from template.
-      ["<leader>on"] = {
-        action = function()
-          vim.cmd("ObsidianNewFromTemplate")
-        end,
-        opts = { buffer = true, desc = "New note from template" },
-      },
-      -- Create a new daily note.
-      -- NOTE: needs templates/nvim/Daily Note.md to exist in the vault
-      ["<leader>od"] = {
-        action = function()
-          vim.cmd("ObsidianToday")
-        end,
-        opts = { buffer = true, desc = "Create daily note" },
-      },
+    -- Vault convention: plain `[[Note name]]` links (no id|alias prefix).
+    link = {
+      format = "shortest",
+      style = function(opts)
+        local anchor = ""
+        if opts.anchor then
+          anchor = "#" .. opts.anchor.header
+        elseif opts.block then
+          anchor = "#" .. opts.block.id
+        end
+        -- obsidian.nvim also calls this for images/unresolved paths where
+        -- only `path` is set (e.g. :Obsidian paste_img).
+        local label = opts.label
+          or (opts.path and vim.fs.basename(tostring(opts.path)))
+          or ""
+        return string.format("[[%s%s]]", label, anchor)
+      end,
     },
 
-    -- Where to put new notes. Valid options are
-    --  * "current_dir" - put new notes in same directory as the current buffer.
-    --  * "notes_subdir" - put new notes in the default notes subdirectory.
-    new_notes_location = "notes_subdir",
-
-    -- Customize the note ID to use the title (human-readable) instead of a random ID.
-    ---@param title string|?
-    ---@return string
-    -- Vault convention: filenames ARE the title, lowercase + spaces avoided
+    -- Keep the title-based filenames and the hand-written frontmatter.
     note_id_func = function(title)
       if title ~= nil then
         return title
-      else
-        -- timestamp-based fallback when no title provided
-        return tostring(os.date("%Y-%m-%d")) .. "-" .. tostring(math.random(1000, 9999))
       end
+      return tostring(os.date("%Y-%m-%d")) .. "-" .. tostring(math.random(1000, 9999))
     end,
 
+    frontmatter = {
+      enabled = true,
+      sort = false,
+      ---@return table
+      func = function(note)
+        local out = { tags = note.tags }
 
+        -- Use title as the primary identifier instead of generated ID.
+        if note.title then
+          out.title = note.title
+        end
 
-    -- Optional, customize how wiki links are formatted. You can set this to one of:
-    --  * "use_alias_only", e.g. '[[Foo Bar]]'
-    --  * "prepend_note_id", e.g. '[[foo-bar|Foo Bar]]'
-    --  * "prepend_note_path", e.g. '[[foo-bar.md|Foo Bar]]'
-    --  * "use_path_only", e.g. '[[foo-bar.md]]'
-    -- Or you can set it to a function that takes a table of options and returns a string, like this:
-    -- Vault uses plain `[[Note name]]` links (no id|alias prefix) — see capture-ss notes
-    wiki_link_func = "use_alias_only",
-
-    -- Optional, customize how markdown links are formatted.
-    markdown_link_func = function(opts)
-      return require("obsidian.util").markdown_link(opts)
-    end,
-
-    -- Either 'wiki' or 'markdown'.
-    preferred_link_style = "wiki",
-
-    -- Optional, boolean or a function that takes a filename and returns a boolean.
-    -- `true` indicates that you don't want obsidian.nvim to manage frontmatter.
-    disable_frontmatter = false,
-
-    -- Optional, alternatively you can customize the frontmatter data.
-    ---@return table
-    note_frontmatter_func = function(note)
-      local out = { tags = note.tags }
-
-      -- Use title as the primary identifier instead of generated ID
-      if note.title then
-        out.title = note.title
-      end
-
-      -- Only add aliases if there are meaningful ones (not the auto-generated ID)
-      if note.aliases and #note.aliases > 0 then
-        local meaningful_aliases = {}
-        for _, alias in ipairs(note.aliases) do
-          -- Skip aliases that look like generated IDs
-          if not alias:match("^%d+%-") then
-            table.insert(meaningful_aliases, alias)
+        -- Only add aliases if there are meaningful ones (not the generated ID).
+        if note.aliases and #note.aliases > 0 then
+          local meaningful_aliases = {}
+          for _, alias in ipairs(note.aliases) do
+            if not alias:match("^%d+%-") then
+              table.insert(meaningful_aliases, alias)
+            end
+          end
+          if #meaningful_aliases > 0 then
+            out.aliases = meaningful_aliases
           end
         end
-        if #meaningful_aliases > 0 then
-          out.aliases = meaningful_aliases
+
+        -- Preserve manually added frontmatter fields.
+        if note.metadata ~= nil and not vim.tbl_isempty(note.metadata) then
+          for k, v in pairs(note.metadata) do
+            out[k] = v
+          end
         end
-      end
 
-      -- `note.metadata` contains any manually added fields in the frontmatter.
-      -- So here we just make sure those fields are kept in the frontmatter.
-      if note.metadata ~= nil and not vim.tbl_isempty(note.metadata) then
-        for k, v in pairs(note.metadata) do
-          out[k] = v
-        end
-      end
+        return out
+      end,
+    },
 
-      return out
-    end,
-
-    -- Optional, for templates (see below).
     templates = {
+      enabled = true,
       folder = "99 - Templates/nvim",
       date_format = "%Y-%m-%d",
       time_format = "%H:%M",
-      -- A map for custom variables, the key should be the variable and the value a function
       substitutions = {
         week = function()
           return os.date("%W")
@@ -262,114 +187,109 @@ return {
       },
     },
 
-    -- Optional, by default when you use `:ObsidianFollowLink` on a link to an external
-    -- URL it will be ignored but you can customize this behavior here.
-    ---@param url string
-    follow_url_func = function(url)
-      -- Open the URL in the default web browser.
-      -- vim.fn.jobstart({"xdg-open", url})  -- Linux
-      vim.fn.jobstart({"open", url})  -- Mac OS
-      -- vim.cmd(':silent exec "!start ' .. url .. '"') -- Windows
-      -- vim.ui.open(url) -- need Neovim 0.10.0+
-    end,
-
-    -- Optional, by default when you use `:ObsidianFollowLink` on a link to an image
-    -- file it will be ignored but you can customize this behavior here.
-    ---@param img string
-    follow_img_func = function(img)
-      -- vim.fn.jobstart({ "xdg-open", img })  -- Linux
-      vim.fn.jobstart { "qlmanage", "-p", img }  -- Mac OS quick look preview
-      -- vim.cmd(':silent exec "!start ' .. url .. '"') -- Windows
-    end,
-
-    -- Optional, set to true if you use the Obsidian Advanced URI plugin.
-    -- https://github.com/Vinzent03/obsidian-advanced-uri
-    -- Advanced URI community plugin is NOT installed in the capture-ss vault
-    use_advanced_uri = false,
-
-    -- Optional, set to true to force ':ObsidianOpen' to bring the app to the foreground.
-    open_app_foreground = false,
+    -- Open external URLs/images with the OS handler (vim.ui.open default).
+    open = {
+      use_advanced_uri = false,
+    },
 
     picker = {
-      -- Set your preferred picker. Can be one of 'telescope.nvim', 'fzf-lua', or 'mini.pick'.
       name = "telescope.nvim",
-      -- Optional, configure key mappings for the picker. These are the defaults.
-      -- Not all pickers support all mappings.
       note_mappings = {
-        -- Create a new note from your query.
         new = "<C-x>",
-        -- Insert a link to the selected note.
         insert_link = "<C-l>",
       },
       tag_mappings = {
-        -- Add tag(s) to current note.
         tag_note = "<C-x>",
-        -- Insert a tag at the current location.
         insert_tag = "<C-l>",
       },
     },
 
-    -- Optional, sort search results by "path", "modified", "accessed", or "created".
-    -- The recommend value is "modified" and `true` for `sort_reversed`, which means, for example,
-    -- that `:ObsidianQuickSwitch` will show the notes sorted by latest modified time
-    sort_by = "modified",
-    sort_reversed = true,
-
-    -- Set the maximum number of lines to read from notes on disk when performing certain searches.
-    search_max_lines = 1000,
-
-    -- Optional, determines how certain commands open notes. The valid options are:
-    -- 1. "current" (the default) - to always open in the current window
-    -- 2. "vsplit" - to open in a vertical split if there's not already a vertical split
-    -- 3. "hsplit" - to open in a horizontal split if there's not already a horizontal split
-    open_notes_in = "current",
-    -- Optional, configure additional syntax highlighting / extmarks.
-    -- This requires you have `conceallevel` set to 1 or 2. See `:help conceallevel` for more details.
-
-    ui = {
-      -- Disable Obsidian UI extmarks to avoid conflicts with render-markdown rendering.
-      enable = false,
-      update_debounce = 200,  -- update delay after a text change (in milliseconds)
-      max_file_length = 5000,  -- disable UI features for files with more than this many lines
-      -- Define how various check-boxes are displayed
-      checkboxes = {
-        -- NOTE: the 'char' value has to be a single character, and the highlight groups are defined below.
-        [" "] = { char = "☐", hl_group = "ObsidianTodo" },
-        ["x"] = { char = "✔", hl_group = "ObsidianDone" },
-        [">"] = { char = "➜", hl_group = "ObsidianRightArrow" },
-        ["~"] = { char = "~", hl_group = "ObsidianTilde" },
-        ["!"] = { char = "!", hl_group = "ObsidianImportant" },
-      },
-      -- Disable bullets - let render-markdown.nvim handle them
-      bullets = { char = "", hl_group = "ObsidianBullet" },
-      external_link_icon = { char = "", hl_group = "ObsidianExtLinkIcon" },
-      reference_text = { hl_group = "ObsidianRefText" },
-      highlight_text = { hl_group = "ObsidianHighlightText" },
-      tags = { hl_group = "ObsidianTag" },
-      block_ids = { hl_group = "ObsidianBlockID" },
-      hl_groups = {
-        -- The options are passed directly to `vim.api.nvim_set_hl()`. See `:help nvim_set_hl`.
-        ObsidianTodo = { bold = true, fg = "#f78c6c" },
-        ObsidianDone = { bold = true, fg = "#89ddff" },
-        ObsidianRightArrow = { bold = true, fg = "#f78c6c" },
-        ObsidianTilde = { bold = true, fg = "#ff5370" },
-        ObsidianImportant = { bold = true, fg = "#d73128" },
-        ObsidianBullet = { bold = true, fg = "#89ddff" },
-        ObsidianRefText = { underline = true, fg = "#c792ea" },
-        ObsidianExtLinkIcon = { fg = "#c792ea" },
-        ObsidianTag = { italic = true, fg = "#89ddff" },
-        ObsidianBlockID = { italic = true, fg = "#89ddff" },
-        ObsidianHighlightText = { bg = "#75662e" },
-      },
+    search = {
+      sort_by = "modified",
+      sort_reversed = true,
+      max_lines = 1000,
     },
 
-    -- Specify how to handle attachments.
-    attachments = {
-      -- The default folder to place images in via `:ObsidianPasteImg`.
-      -- If this is a relative path it will be interpreted as relative to the vault root.
-      -- You can always override this per image by passing a full path to the command instead of just a filename.
-      img_folder = "40 - Media",  -- flat folder, matches vault convention
+    open_notes_in = "current",
 
+    -- render-markdown.nvim owns the visual rendering in this setup.
+    ui = {
+      enable = false,
+    },
+    -- The Obsidian-style footer adds an extra virtual line; keep the buffer
+    -- visually identical to the pre-upgrade setup.
+    footer = {
+      enabled = false,
+    },
+
+    -- Do not create a checkbox from <CR> on ordinary lines (the old plugin
+    -- only toggled existing checkboxes).
+    checkbox = {
+      create_new = false,
+    },
+
+    attachments = {
+      folder = "40 - Media",
+    },
+
+    -- Use the non-legacy command names (:Obsidian today, :Obsidian
+    -- new_from_template, ...) — v3.16 warns on every note otherwise.
+    legacy_commands = false,
+
+    callbacks = {
+      -- Re-add the buffer-local mappings the old config declared under
+      -- `mappings` (removed upstream in v3.16). obsidian.nvim's own default
+      -- buffer keymap is disabled in `init` above.
+      enter_note = function()
+        vim.keymap.set("n", "<CR>", function()
+          return require("obsidian_tasks").smart_action()
+        end, { buffer = true, expr = true, desc = "Obsidian: smart action" })
+
+        local function map(lhs, rhs, desc)
+          vim.keymap.set("n", lhs, rhs, { buffer = true, desc = desc })
+        end
+
+        -- `includeexpr` alone makes gf unreliable when the cursor is on the
+        -- [[ brackets rather than the link text. Resolve the link under the
+        -- cursor first, then fall back to built-in gf for ordinary filenames.
+        map("gf", function()
+          local ok, link = pcall(function()
+            return require("obsidian.api").cursor_link()
+          end)
+          if ok and link then
+            require("obsidian.actions").follow_link()
+          else
+            vim.cmd("normal! gf")
+          end
+        end, "Follow link / file")
+
+        map("<leader>ch", function()
+          require("obsidian_tasks").toggle()
+        end, "Checkbox: toggle (+done date)")
+
+        map("<leader>tt", function()
+          vim.cmd("ObsidianTasksToday")
+        end, "Tasks: today / overdue")
+        map("<leader>ta", function()
+          vim.cmd("ObsidianTasksAll")
+        end, "Tasks: all open")
+        map("<leader>ti", function()
+          vim.cmd("ObsidianTasksInbox")
+        end, "Tasks: inbox (no date)")
+        map("<leader>td", function()
+          vim.cmd("ObsidianTasksDone")
+        end, "Tasks: done (last 30 days)")
+
+        map("<leader>tw", function()
+          local dir = rawget(_G, "Obsidian") and _G.Obsidian.dir
+          if not dir then
+            return
+          end
+          vim.cmd("edit " .. vim.fn.fnameescape(vim.fs.joinpath(tostring(dir), "Home.md")))
+        end, "Open Home.md")
+
+        map("<leader>od", "<cmd>Obsidian today<cr>", "Open today's daily note")
+      end,
     },
   },
 }

@@ -191,3 +191,18 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 
 -- Prevent accidental terminal suspension (Ctrl-Z) while editing.
 vim.keymap.set({ 'n', 'i', 'v' }, '<C-z>', '<Nop>', { silent = true, desc = 'Disable suspend' })
+
+-- Tab always indents. Neovim 0.12 installs a default <Tab>/<S-Tab> mapping
+-- for its built-in snippet jumping, so remove those first; LuaSnip navigation
+-- lives on <C-k>/<C-j> and completion is on <C-n>/<C-p>.
+for _, mode in ipairs({ "i", "s" }) do
+  pcall(vim.keymap.del, mode, "<Tab>")
+  pcall(vim.keymap.del, mode, "<S-Tab>")
+end
+
+vim.keymap.set("i", "<Tab>", "<Tab>", { noremap = true, desc = "Insert indentation" })
+vim.keymap.set("s", "<Tab>", "<Tab>", { noremap = true, desc = "Insert indentation" })
+vim.keymap.set("n", "<Tab>", ">>", { noremap = true, silent = true, desc = "Indent line" })
+vim.keymap.set("x", "<Tab>", ">", { noremap = true, silent = true, desc = "Indent selection" })
+vim.keymap.set("n", "<S-Tab>", "<<", { noremap = true, silent = true, desc = "Outdent line" })
+vim.keymap.set("x", "<S-Tab>", "<", { noremap = true, silent = true, desc = "Outdent selection" })

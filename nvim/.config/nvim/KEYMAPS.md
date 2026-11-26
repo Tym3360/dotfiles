@@ -23,6 +23,10 @@
 | `<leader>fh` | Help tags |
 | `<leader>oh` | Toggle header ↔ source (C/C++) ⚠️ overlaps `<leader>o` opencode group |
 
+File/grep pickers start in `:pwd` when it is a real directory (not `~` or `/`).
+If nvim was started in `~`, they fall back to the vault root, the buffer's git
+root, or the buffer's directory.
+
 ## Snacks — pickers, git, UI
 | Key | Action |
 |---|---|
@@ -62,7 +66,7 @@
 | `gR` | Show references |
 | `gr`? | — (use `gR` above) |
 | `K` | Hover documentation |
-| `<Ctrl-k>` | Signature help |
+| `<Ctrl-k>` | Signature help (only when the buffer's LSP supports it) |
 | `<Space>rn` | Rename symbol |
 | `<Space>ca` | Code action (normal + visual) |
 | `<Space>D` | Go to type definition |
@@ -80,24 +84,48 @@
 | `F11` | Step into |
 | `F12` | Step out |
 
-## Completion (nvim-cmp, insert mode)
+## Indentation (Tab)
+
+| Key | Mode | Action |
+|---|---|---|
+| `<Tab>` | insert / select | Insert indentation at the cursor |
+| `<Tab>` | normal | Indent the current line |
+| `<Tab>` | visual | Indent the selection |
+| `<S-Tab>` | normal | Outdent the current line |
+| `<S-Tab>` | visual | Outdent the selection |
+
+## Completion (blink.cmp, insert mode)
 
 | Key | Action |
 |---|---|
-| `<Tab>` | Open the completion menu; next item if already open; **jump to the next snippet placeholder when inside a snippet** |
-| `<S-Tab>` | Previous item, or jump back one placeholder |
-| `<Ctrl-Space>` | Open the completion menu |
-| `<CR>` | Confirm the selected item (inserts a newline when the menu is closed) |
+| `<Ctrl-n>` / `<Ctrl-p>` | Open the menu when it is closed, otherwise next / previous item |
+| `<CR>` / `<Ctrl-y>` | Accept the selected item (`<CR>` inserts a newline when the menu is closed) |
 | `<Ctrl-b>` / `<Ctrl-f>` | Scroll docs up / down |
-| `<Ctrl-e>` | Close the completion menu |
+| `<Ctrl-e>` | Cancel / close the completion menu |
 
-Completion is opt-in: nothing pops up as you type, with one exception — inside an
-active snippet placeholder the menu appears automatically after **2** typed
-characters (VSCode-style).
+Auto-open is intentionally scoped:
 
-`<CR>` confirms through `cmp.core:confirm`, so it never re-opens the menu after
-accepting. Buffer words match from **2** characters; LSP and snippets match
-from 1. Matching is prefix/substring only (no fuzzy subsequence matches).
+- **Code filetypes:** the menu opens as you type (LSP + snippets + buffer words
+  + paths). This is the VSCode-like part.
+- **TeX:** automatic only while typing a command name (`\fra`, `\section`, ...),
+  inside an environment name (`\begin{...}`, `\end{...}`), inside a label
+  definition (`\label{...}`, existing project labels), inside a citation
+  argument (`\cite{...}`, `\citep[see][p.2]{...}`, ...), or inside a reference
+  argument (`\ref{...}`, `\eqref{...}`, `\autoref{...}`, ...). Nothing opens in
+  prose or math; `<C-n>` there opens the TeX snippet menu.
+- **Markdown / Quarto:** automatic only when a real trigger started the
+  context (`[[links]]`, `#tags`, `[[##headings]]`, `[[^^blocks]]`). `[[` lists
+  the vault's existing notes immediately, and only notes/tags are shown in
+  those contexts — snippets and buffer words stay out. Ordinary words never
+  pop the menu.
+- **Plain text, gitcommit, rst, asciidoc, org, norg, mail:** never auto-open.
+  Long-form prose stays quiet.
+
+Manual completion still works where a source exists: `<C-n>`/`<C-p>` opens
+TeX/Markdown snippets, Markdown links, buffer words in plain text, and so on.
+The first item is highlighted, but nothing is inserted until you accept it.
+
+Matching is fuzzy (typo resistant) with prefix matches ranked first.
 
 ## Autopairs
 | Key | Action |
@@ -107,18 +135,24 @@ from 1. Matching is prefix/substring only (no fuzzy subsequence matches).
 | `<leader>ap` | toggle autopairs on/off |
 
 No pairing in `markdown`, `tex`, `plaintex`, `bib` (their own bracket handling),
-and no `'` pairing in Rust (lifetimes). `<CR>` stays owned by nvim-cmp.
+and no `'` pairing in Rust (lifetimes). `<CR>` stays owned by blink.cmp; in
+Markdown list filetypes it accepts an open completion menu first and otherwise
+falls back to bullets.vim's new-bullet behaviour.
 
 ## Snippets (LuaSnip)
 | Key | Action |
 |---|---|
-| `<Tab>` | Inside a snippet: jump to the next placeholder |
 | `<Ctrl-k>` | Expand the snippet trigger before the cursor, or jump forward |
 | `<Ctrl-j>` | Jump back to the previous placeholder |
-| `<Ctrl-l>` | Step past a closing `)` `]` `}` `"` `'` `` ` ``; cycles a snippet choice when one is active |
+| `<Ctrl-n>` / `<Ctrl-p>` | In TeX/Markdown prose: open the snippet menu manually |
 
 There are **no autosnippets**: nothing expands while you type, so `mk` stays
-`mk` until you expand it — either from the completion menu or with `<Ctrl-k>`.
+`mk` until you expand it. The workflow is the same in TeX and Markdown:
+
+- `<Ctrl-k>` expands the trigger; `<Ctrl-j>` goes back;
+- `<Ctrl-n>` opens the snippet list on demand (no automatic popups in prose).
+
+In code filetypes snippet suggestions also appear in the automatic menu.
 LaTeX / Markdown / Arduino snippets live in `LuaSnip/*.lua`; every other
 language comes from friendly-snippets.
 
@@ -141,19 +175,25 @@ language comes from friendly-snippets.
 
 Explorer basics: `a` new file, `d` delete, `r` rename, `y` copy-path, `<c-q>` open in quickfix/fuzzy, follow-file follows the current buffer by default.
 
-## Obsidian (markdown buffers in vault, buffer-local)
+## Obsidian (vault buffers + markdown notes)
 | Key | Action |
 |---|---|
-| `gf` | Follow wiki/link (overridden passthrough) |
+| `gf` | Follow the Obsidian link under the cursor; falls back to normal `gf` for files |
 | `<leader>ch` | Toggle checkbox on line |
-| `<CR>` | Smart action: complete cmp menu / follow link / toggle checkbox — task toggles append the ✅ done date like the Obsidian Tasks plugin |
-| `<leader>on` | New note from template (ObsidianNewFromTemplate) |
-| `<leader>od` | Create/open today's daily note (ObsidianToday) |
+| `<CR>` | Normal-mode smart action: follow link / toggle checkbox — task toggles append the ✅ done date like the Obsidian Tasks plugin |
+| `<leader>on` | New note from template (`:Obsidian new_from_template`) — also works globally when the cwd or buffer is inside a vault |
+| `<leader>od` | Create/open today's daily note (`:Obsidian today`) |
 | `<leader>tt` | Tasks: today / overdue (TickTick-style Telescope picker) |
 | `<leader>ta` | Tasks: all open, grouped by note |
 | `<leader>ti` | Tasks: inbox — open tasks with no due date |
 | `<leader>td` | Tasks: completed in the last 30 days |
 | `<leader>tw` | Open `Home.md` (the vault homepage) |
+
+`<leader>on` is global and vault-aware: it works from **any buffer** while the
+buffer or `:pwd` is inside a configured vault (including non-Markdown files),
+and from a vault folder with no file open. It lazy-loads obsidian.nvim and
+selects the matching workspace before opening the template picker. Outside a
+mounted vault it shows a warning and does nothing.
 
 Commands also work outside markdown buffers: `:ObsidianTasksToday/All/Inbox/Done`, `:ObsidianTaskToggle`. Your regular nvim dashboard owns startup — open the vault homepage deliberately with `<leader>tw`. The checkbox toggles (`<CR>` on a task line and `<leader>ch`) append a done `✅` date, matching what the Obsidian Tasks plugin writes. |
 
@@ -278,4 +318,4 @@ Commands also work outside markdown buffers: `:ObsidianTasksToday/All/Inbox/Done
 
 ### UI (noice.nvim)
 - Floating, centered `:` command box; LSP progress as a small popup; messages/errors rendered in popups. Search stays at the bottom (`bottom_search`), toasts remain snacks notifications.
-- `<Tab>` inside the floating cmdline is not bound (your nvim-cmp does not add cmdline sources).
+- `<Tab>` inside the floating cmdline is not bound (blink.cmp command-line completion is disabled in this config).

@@ -7,13 +7,12 @@ return {
   {
     "windwp/nvim-autopairs",
     event = "InsertEnter",
-    dependencies = { "hrsh7th/nvim-cmp" },
     config = function()
       local npairs = require("nvim-autopairs")
       local cond = require("nvim-autopairs.conds")
 
       npairs.setup({
-        -- <CR> stays owned by nvim-cmp (see nvim_cmp.lua): no auto-line-break
+        -- <CR> stays owned by blink.cmp: no auto-line-break
         -- / indent expansion from autopairs.
         map_cr = false,
         disable_filetype = {
@@ -34,11 +33,8 @@ return {
       npairs.get_rules("'")[1].not_filetypes = { "rust" }
       npairs.get_rules("'")[1]:with_pair(cond.not_filetypes({ "rust" }))
 
-      -- nvim-cmp integration: confirming a function/method completion inside
-      -- an existing '(' inserts (), confirming one without '(' adds a pair.
-      local cmp_autopairs = require("nvim-autopairs.completion.cmp")
-      local cmp = require("cmp")
-      cmp.event:on("confirm_done", cmp_autopairs.on_confirm_done())
+      -- Function/method auto-brackets are handled natively by blink.cmp.
+      -- nvim-autopairs stays responsible for typed brackets only.
 
       -- Escape hatch
       vim.keymap.set("n", "<leader>ap", function()

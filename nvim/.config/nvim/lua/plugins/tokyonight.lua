@@ -15,7 +15,7 @@ return {
 			},
 			terminal_colors = true,
 			-- `floats = "transparent"` covers floating windows, but Pmenu (the
-			-- nvim-cmp popup, wildmenu, etc.) is hard-wired to bg_popup in the
+			-- completion popup, wildmenu, etc.) is hard-wired to bg_popup in the
 			-- theme, so clear it here to keep the menu see-through too.
 			-- PmenuSel keeps its highlight so the selected entry stays visible.
 			on_highlights = function(hl, c)

@@ -1,9 +1,8 @@
 -- Single source of truth for Obsidian vault locations.
 --
 -- Consumed by:
---   - lua/plugins/obsidian.lua   (obsidian.nvim `workspaces`)
+--   - lua/plugins/obsidian.lua   (workspaces + obsidian-ls completion)
 --   - lua/config/picker_root.lua (search-root resolution for file finders)
---   - lua/plugins/nvim_cmp.lua   ([[ link / # tag autotrigger guard)
 --
 -- Add or change vaults here; everything else follows.
 return {

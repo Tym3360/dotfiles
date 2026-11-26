@@ -33,15 +33,6 @@ return {
     -- Load friendly-snippets
     require("luasnip.loaders.from_vscode").lazy_load({ exclude = { "latex", "tex" } })
 
-    local function trigger_path_cmp()
-      vim.defer_fn(function()
-        local ok, cmp = pcall(require, "cmp")
-        if ok then
-          cmp.complete()
-        end
-      end, 50)
-    end
-
     -- Load custom snippets from ~/.config/nvim/LuaSnip/
     require("luasnip.loaders.from_lua").load({paths = "~/.config/nvim/LuaSnip"})
 
@@ -94,7 +85,7 @@ return {
       -- Figure environment
       s("fig2", {
         t({"\\begin{figure}[htbp]", "\t\\centering"}),
-        t({"", "\t\\includegraphics[width="}), i(1, "0.8"), t("\\textwidth]{"), i(2, "", { callbacks = { [-1] = { [require("luasnip.util.events").enter] = trigger_path_cmp } } }), t("}"),
+        t({"", "\t\\includegraphics[width="}), i(1, "0.8"), t("\\textwidth]{"), i(2), t("}"),
         t({"", "\t\\caption{"}), i(3, "caption"), t("}"),
         t({"", "\t\\label{fig:"}), i(4, "label"), t("}"),
         t({"", "\\end{figure}"}), i(0)
@@ -147,14 +138,11 @@ return {
     })
 
     -- Snippet keys. These are the ONLY things that touch snippets, so <Tab>
-    -- is free to mean "complete" and nothing else.
+    -- is free to mean "indent" and nothing else.
     -- <C-k>: expand the trigger at the cursor, or advance to the next
     --        placeholder of the current snippet.
     vim.keymap.set({"i", "s"}, "<C-k>", function()
       if ls.expand_or_locally_jumpable() then
-        -- Arm the quiet window: expansion inserts text and fires TextChangedI
-        -- inside the just-entered snippet -- don't auto-pop from that insert.
-        require("config.snippet_quiet").arm()
         ls.expand_or_jump()
       end
     end, { silent = true, desc = "LuaSnip: Expand or jump forward" })
@@ -165,21 +153,5 @@ return {
         ls.jump(-1)
       end
     end, { silent = true, desc = "LuaSnip: Jump backward" })
-
-    -- <C-l>: step past a closing bracket/quote and stay in insert mode, so
-    -- after accepting "println!()" you can type ";" without <Esc>. Cycles a
-    -- snippet choice node instead when one is active.
-    local CLOSERS = { [")"] = true, ["]"] = true, ["}"] = true, ['"'] = true, ["'"] = true, ["`"] = true }
-    vim.keymap.set("i", "<C-l>", function()
-      if ls.choice_active() then
-        ls.change_choice(1)
-        return
-      end
-      local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-      local ch = vim.api.nvim_get_current_line():sub(col + 1, col + 1)
-      if CLOSERS[ch] then
-        vim.api.nvim_win_set_cursor(0, { row, col + 1 })
-      end
-    end, { silent = true, desc = "Step out of closing bracket / cycle choice" })
   end,
 }

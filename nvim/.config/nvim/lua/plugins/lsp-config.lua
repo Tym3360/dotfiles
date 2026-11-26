@@ -36,13 +36,13 @@ return {
       "williamboman/mason-lspconfig.nvim"
     },
     config = function()
-      -- Give every LSP server nvim-cmp's capabilities. Without this the server
-      -- never advertises snippetSupport, so snippet completions it sends arrive
-      -- as flat text. `vim.lsp.config('*')` is a default that applies to all
-      -- servers configured through vim.lsp.config/enable, and rustaceanvim
+      -- Give every LSP server blink.cmp's capabilities. Without this the
+      -- server never advertises snippetSupport, so snippet completions it sends
+      -- arrive as flat text. `vim.lsp.config('*')` is a default that applies to
+      -- all servers configured through vim.lsp.config/enable, and rustaceanvim
       -- merges it into its own server config too.
       vim.lsp.config('*', {
-        capabilities = require('cmp_nvim_lsp').default_capabilities(),
+        capabilities = require('blink.cmp').get_lsp_capabilities(),
       })
 
       -- Configure LSP servers with custom settings using vim.lsp.config
@@ -314,7 +314,17 @@ return {
       -- Note: <C-k> in insert/select mode is also mapped by LuaSnip (expand/jump forward).
       -- The modal split is intentional: normal mode = LSP signature help,
       -- insert/select mode = LuaSnip snippet navigation.
-      vim.keymap.set('n', '<C-k>', vim.lsp.buf.signature_help, { desc = 'LSP: Signature Help' })
+      vim.keymap.set('n', '<C-k>', function()
+        -- Do not call signature_help in buffers without a supporting server:
+        -- Neovim 0.12 otherwise emits "method is not supported by any server
+        -- activated for this buffer" (very visible in plain text / markdown).
+        for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
+          if client:supports_method('textDocument/signatureHelp') then
+            vim.lsp.buf.signature_help()
+            return
+          end
+        end
+      end, { desc = 'LSP: Signature Help' })
       vim.keymap.set('n', '<space>D', vim.lsp.buf.type_definition, { desc = 'LSP: Type Definition' })
       -- Optional: Configure diagnostics display
       vim.diagnostic.config({

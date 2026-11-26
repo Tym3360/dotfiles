@@ -10,16 +10,6 @@ local r = ls.restore_node
 local fmt = require("luasnip.extras.fmt").fmt
 local fmta = require("luasnip.extras.fmt").fmta
 local rep = require("luasnip.extras").rep
-local events = require("luasnip.util.events")
-
-local function trigger_path_cmp()
-  vim.defer_fn(function()
-    local ok, cmp = pcall(require, "cmp")
-    if ok then
-      cmp.complete()
-    end
-  end, 50)
-end
 
 -- Helper function for math context
 local tex = {}
@@ -31,8 +21,8 @@ tex.in_text = function()
 end
 
 -- Math helpers. These used to be autosnippets (fire-while-typing); they are
--- now ordinary snippets, so they only expand on <Tab> / <C-k> or from the
--- completion menu. Returned alongside `snippets` at the bottom of the file.
+-- now ordinary snippets, so they only expand on <C-k> or from the completion
+-- menu. Returned alongside `snippets` at the bottom of the file.
 local autosnippets = {
   -- Inline math
   s({trig = "mk"},
@@ -273,7 +263,7 @@ local snippets = {
 ]], {
   i(1, "htbp"),
   i(2, "0.8"),
-  i(3, "", { callbacks = { [-1] = { [events.enter] = trigger_path_cmp } } }),
+  i(3),
   i(4, "Caption"),
   f(create_label, {4})
 })),
@@ -361,5 +351,5 @@ local snippets = {
 }
 
 -- Autosnippets are converted to regular snippets: enable_autosnippets is off,
--- so these only expand on <Tab> / <C-k> and never fire while typing.
+-- so these only expand on <C-k> and never fire while typing.
 return vim.list_extend(snippets, autosnippets)

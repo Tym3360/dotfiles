@@ -21,20 +21,18 @@ local DOCS = { days = 30 } -- "Done" lookback window
 -- ------------------------------------------------------------------ paths
 
 local function vault_dir()
-	-- Fast path: obsidian.nvim client already exists (plugin loaded).
-	local ok, obsidian = pcall(require, "obsidian")
-	if ok then
-		local ok2, client = pcall(function() return obsidian.get_client() end)
-		if ok2 and client and client.dir then
-			return vim.fs.normalize(tostring(client.dir))
-		end
+	-- Fast path: obsidian.nvim is set up and a workspace is active.
+	local state = rawget(_G, "Obsidian")
+	if state and state.dir then
+		return vim.fs.normalize(tostring(state.dir))
 	end
-	-- Fallback: read the workspace path straight from the lazy spec
-	-- (works before obsidian.nvim is loaded, e.g. from any buffer).
-	local ok_spec, spec = pcall(require, "plugins.obsidian")
-	if ok_spec and spec and spec.opts and spec.opts.workspaces then
-		for _, ws in ipairs(spec.opts.workspaces) do
-			if ws.path then
+	-- Fallback: read the first currently mounted vault straight from the
+	-- shared vault list (works before obsidian.nvim is loaded, e.g. from any
+	-- buffer).
+	local ok_vaults, vaults = pcall(require, "config.vaults")
+	if ok_vaults then
+		for _, ws in ipairs(vaults) do
+			if ws.path and vim.fn.isdirectory(vim.fn.expand(ws.path)) == 1 then
 				return vim.fs.normalize(vim.fn.expand(ws.path))
 			end
 		end
@@ -234,9 +232,9 @@ function M.smart_action()
 		vim.schedule(function() M.toggle() end)
 		return nil
 	end
-	local ok, obsidian = pcall(require, "obsidian")
+	local ok, actions = pcall(require, "obsidian.actions")
 	if ok then
-		return obsidian.util.smart_action()
+		return actions.smart_action()
 	end
 	return nil
 end
@@ -252,9 +250,9 @@ function M.toggle()
 		-- Not a task line: fall back to the plain checkbox toggle from
 		-- obsidian.nvim so existing behaviour (e.g. nested / [/-]-symbols)
 		-- keeps working.
-		local ok, obsidian = pcall(require, "obsidian")
+		local ok, actions = pcall(require, "obsidian.actions")
 		if ok then
-			return obsidian.util.toggle_checkbox()
+			return actions.toggle_checkbox()
 		end
 		return false
 	end

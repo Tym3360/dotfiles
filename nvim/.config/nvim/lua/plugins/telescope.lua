@@ -4,9 +4,9 @@ return {
     dependencies = { 'nvim-lua/plenary.nvim' },
     config = function()
       local builtin = require("telescope.builtin")
-      -- Scope finders to the relevant root (vault → git repo → buffer dir)
-      -- instead of getcwd(), which scans the whole computer when nvim was
-      -- launched from $HOME.
+      -- Scope finders to the relevant root (meaningful cwd → vault → git
+      -- repo → buffer dir) instead of an unscoped getcwd(), which scans the
+      -- whole computer when nvim was launched from $HOME.
       vim.keymap.set('n', '<leader>ff', function()
         builtin.find_files({ cwd = require("config.picker_root").root() })
       end, { desc = 'Telescope find files' })

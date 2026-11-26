@@ -14,28 +14,32 @@ By the end, Neovim must behave like this:
 
 | Key | Mode | Behaviour |
 |---|---|---|
-| `<Tab>` | insert | Open the completion menu. If already open, move to the next item. **Never** expands a snippet. |
-| `<S-Tab>` | insert | Move to the previous completion item. |
-| `<CR>` | insert | Accept the selected completion. |
-| `<C-Space>` | insert | Open the completion menu. |
-| `<C-e>` | insert | Close the completion menu. |
+| `<Tab>` | insert / select | Insert indentation at the cursor. **Never** opens completion or expands a snippet. |
+| `<Tab>` | normal / visual | Indent the current line / selection. |
+| `<S-Tab>` | normal / visual | Outdent the current line / selection. |
+| `<CR>` / `<C-y>` | insert | Accept the selected completion. |
+| `<C-n>` / `<C-p>` | insert | Open the menu when it is closed, otherwise select the next / previous item. |
+| `<C-e>` | insert | Cancel / close the completion menu. |
 | `<C-k>` | insert/select | Expand the snippet trigger before the cursor, or jump to the next snippet field. On the last field it exits the snippet. |
 | `<C-j>` | insert/select | Jump back to the previous snippet field. |
-| `<C-l>` | insert | Step past a closing `)` `]` `}` `"` `'` `` ` `` in front of the cursor and stay in insert mode. Cycles a snippet choice when one is active. |
 
 Canonical flow that must work in a Rust project:
 
 ```
-type: pri → <Tab> → <Tab> → <CR> → <C-l> → type: ;
+type: pri → <C-n> → <C-n> → <CR> → <Right> → type: ;
 ```
 
 must produce `println!();` with no `<Esc>` anywhere.
 
-Two behavioural rules:
+Three behavioural rules:
 
 1. **No autosnippets.** Nothing expands while typing. `mk` stays `mk` until
    `<C-k>`.
-2. **Snippets and completion never share a key.** Tab is completion only.
+2. **Tab is indentation only.** Snippets and completion never bind it.
+3. **Completion auto-opens only where wanted.** Code filetypes use LSP/buffer/
+   path/snippets. TeX opens only for command names, environment names, label
+   definitions, citations and references. Obsidian Markdown opens only for
+   `[[links]]`, `#tags` and heading/block searches.
 
 ---
 
@@ -107,7 +111,7 @@ Then decide which path you are on:
   ```bash
   grep -c '{baud}'  "$CFG/LuaSnip/arduino.lua"          # expect 0  (bug present if 2)
   grep -c 'snippetType' "$CFG/LuaSnip/tex.lua"          # expect 0
-  grep -c 'disallow_fuzzy_matching' "$CFG/lua/plugins/nvim_cmp.lua"  # expect 1
+  grep -c 'snippets = { preset = "luasnip" }' "$CFG/lua/plugins/blink.lua"  # expect 1
   ```
 
   If all three already match, skip §3–§5 and go straight to §6.
@@ -119,7 +123,7 @@ Back up before editing:
 ```bash
 mkdir -p /tmp/nvim-backup
 cp "$CFG/LuaSnip/arduino.lua" "$CFG/LuaSnip/tex.lua" \
-   "$CFG/lua/plugins/Luasnip.lua" "$CFG/lua/plugins/nvim_cmp.lua" \
+   "$CFG/lua/plugins/Luasnip.lua" "$CFG/lua/plugins/blink.lua" \
    "$CFG/lua/plugins/lsp-config.lua" /tmp/nvim-backup/
 ```
 
@@ -206,8 +210,8 @@ fire while typing.
 snippets completely unreachable:
 
 - `ls.expandable()` only searches the `snippets` table, never `autosnippets`.
-- `cmp_luasnip` defaults to `show_autosnippets = false`, so they never appear in
-  the menu.
+- The completion source does not show autosnippets, so they never appear in the
+  menu.
 - `snippetType` on the snippet **overrides** which table it is returned in
   (`luasnip/session/snippet_collection/init.lua`), so moving the table alone
   does nothing.
@@ -278,57 +282,110 @@ Verify no duplicates remain (see §6).
 
 ## 4. Completion configuration
 
-### 4.1 `$CFG/lua/plugins/nvim_cmp.lua`
+### 4.1 `$CFG/lua/plugins/blink.lua`
 
-The global `cmp.setup({ ... })` must contain:
+Completion is blink.cmp v1 (`version = "1.*"`). The important invariants:
 
 ```lua
-  completion = {
-    autocomplete = false,                    -- completion is opt-in
-    completeopt = 'menu,menuone,noinsert',
-    keyword_length = 1,
+keymap = {
+  preset = "enter",
+  ["<Tab>"] = false,
+  ["<S-Tab>"] = false,
+  ["<C-k>"] = false, -- LuaSnip owns snippet navigation
+},
+completion = {
+  list = { selection = { preselect = true, auto_insert = false } },
+},
+snippets = { preset = "luasnip" },
+```
+
+- `<CR>` accepts the highlighted item; it falls back to a newline when the menu
+  is closed.
+- `<Tab>` must stay disabled in blink: Tab is indentation (see `init.lua`).
+- `auto_insert = false` means the highlighted suggestion is only a preview — it
+  is not written into the buffer until accepted.
+- `init.lua` deletes Neovim 0.12's default `<Tab>`/`<S-Tab>` snippet mappings
+  before installing the indentation maps.
+
+Per-filetype scoping is the part that keeps the menu predictable:
+
+```lua
+completion = {
+  menu = { auto_show = auto_show },
+},
+sources = {
+  default = { "lsp", "path", "snippets", "buffer" },
+  per_filetype = {
+    markdown = markdown_sources,     -- lsp only in [[ / #; snippets otherwise
+    quarto = { "lsp", "snippets" },
+    tex = tex_sources,               -- commands/envs/labels/cites/refs only
+    plaintex = tex_sources,
   },
-  preselect = cmp.PreselectMode.Item,
-  -- prefix/substring matching only; without this `pri` also matches
-  -- PartialEq / ParentDir / park_timeout_ms via subsequence matching
-  matching = { disallow_fuzzy_matching = true },
+  providers = {
+    lsp = {
+      fallbacks = {},                -- do not fall back to buffer words
+    },
+    tex_labels = {
+      name = "TeX labels",
+      module = "config.blink_tex_labels",
+      fallbacks = {},
+    },
+  },
+},
 ```
 
-The `<Tab>` mapping must be **completion only**. No `luasnip` calls:
+`auto_show` is the prose/code split:
 
-```lua
-    ['<Tab>'] = cmp.mapping(function(fallback)
-      if cmp.visible() then
-        cmp.select_next_item()
-      elseif has_words_before() then
-        cmp.complete()
-      else
-        fallback()
-      end
-    end, { 'i', 's' }),
-```
+- code filetypes: `true` (VSCode-like automatic menu);
+- TeX: `tex_context() ~= nil` — automatic only for commands, environments,
+  labels, citations and references;
+- Markdown/Quarto: `ctx.trigger.initial_kind == "trigger_character"` — only
+  `[[`, `#tag`, `^block` auto-open; ordinary keywords stay quiet;
+- text, gitcommit, rst, asciidoc, org, norg, mail: `false` — never auto-open.
 
-`<S-Tab>` must be completion only as well:
+Manual `<C-n>`/`<C-p>` bypasses `auto_show` (blink's show command forces the
+menu), so prose still has completion on demand. To avoid blink's endless
+"Loading..." placeholder, the C-n/C-p wrapper only calls `show()` when
+`blink.cmp.sources.lib.get_enabled_provider_ids("default")` is non-empty.
 
-```lua
-    ['<S-Tab>'] = cmp.mapping(function(fallback)
-      if cmp.visible() then
-        cmp.select_prev_item()
-      else
-        fallback()
-      end
-    end, { 'i', 's' }),
-```
+`tex_sources()` returns sources when the text before the cursor is:
 
-Every `buffer` source must trigger at 2 characters. **The key is `option`, not
-`opts`** — cmp-buffer reads `params.option`, so `opts` is silently ignored:
+- a control sequence being typed (`\fra`, `\section`, ...) → `{ "lsp" }`, or
+- inside an environment name (`\begin{...}`, `\end{...}`) → `{ "lsp" }`
+  (texlab supplies the environment list), or
+- inside a label definition (`\label{...}`) → `{ "tex_labels" }`, or
+- inside a citation argument (`\cite{...}`, `\citep[see][p.2]{...}`,
+  `\parencite{...}`, `\nocite{...}`, ...) → `{ "lsp" }`, or
+- inside a reference argument (`\ref{...}`, `\eqref{...}`, `\autoref{...}`,
+  `\cref{...}`, `\Cref{...}`, `\pageref{...}`, ...) → `{ "lsp" }`.
 
-```lua
-    { name = 'buffer', option = { keyword_length = 2 } },
-```
+For prose/math it returns `{ "snippets" }`. That source is manual-only because
+`auto_show` is false outside `tex_context()`: C-n opens the TeX snippet list,
+while typing ordinary words still never pops a menu. `\hyperref` is excluded
+because its braces contain link text, not a label. Do not replace this with a
+blanket source list for `tex`.
 
-Apply to all three source lists: the global one, the `cpp/c/arduino` filetype
-one (keep its `priority = 80`), and the `markdown` one.
+`texlab` returns no completion items for `\label{...}`, so `tex_labels`
+(`lua/config/blink_tex_labels.lua`) scans the current buffer and the TeX
+project with ripgrep for existing `\label{...}` names. Keep its provider entry
+in the blink config (shown above).
+
+The built-in `lsp` provider has a `fallbacks = { "buffer" }` default. It is
+cleared above because the buffer source is already in `sources.default`, and
+the fallback would leak prose words into Markdown/TeX. Obsidian completion is
+served by `obsidian-ls` (built into obsidian.nvim v3.16+) and only exists
+inside a vault workspace.
+
+For `[[` to list notes immediately, `obsidian.lua` does two things:
+
+- sets `completion.min_chars = 0`;
+- wraps `require("obsidian.completion.refs").can_complete` to pass
+  `allow_empty = true` (the server otherwise rejects an empty search).
+
+`completion.create_new = false` keeps the suggester to existing notes only.
+Blink's LSP provider filters the bogus `[[]]` item obsidian-ls emits for the
+empty query. Do not re-enable create_new or remove that filter without testing
+`[[` + Enter: accepting `[[]]` creates a dead link.
 
 ### 4.2 `$CFG/lua/plugins/Luasnip.lua` — snippet keys
 
@@ -349,53 +406,47 @@ Replace the whole keymap tail of the plugin config with:
         ls.jump(-1)
       end
     end, { silent = true, desc = "LuaSnip: Jump backward" })
-
-    -- <C-l>: step past a closing bracket/quote and stay in insert mode, so
-    -- after accepting "println!()" you can type ";" without <Esc>. Cycles a
-    -- snippet choice node instead when one is active.
-    local CLOSERS = { [")"] = true, ["]"] = true, ["}"] = true, ['"'] = true, ["'"] = true, ["`"] = true }
-    vim.keymap.set("i", "<C-l>", function()
-      if ls.choice_active() then
-        ls.change_choice(1)
-        return
-      end
-      local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-      local ch = vim.api.nvim_get_current_line():sub(col + 1, col + 1)
-      if CLOSERS[ch] then
-        vim.api.nvim_win_set_cursor(0, { row, col + 1 })
-      end
-    end, { silent = true, desc = "Step out of closing bracket / cycle choice" })
 ```
 
-Two things that will bite you:
+One thing that will bite you:
 
-- **`<C-l>` must live in this file, not `init.lua`.** `init.lua` is sourced
-  before plugin configs; a mapping there is silently overwritten by this one.
 - **Do not use `ls.expand_or_jumpable()` for `<C-k>`.** It accepts
   `jumpable(1)`, which can jump into an unrelated older snippet. Use
   `expand_or_locally_jumpable()`. Same for `<C-j>`: `locally_jumpable(-1)`.
 
-### 4.3 `$CFG/lua/plugins/lsp-config.lua` — global cmp capabilities
+The snippet workflow is uniform in TeX and Markdown: `<C-k>` expands a trigger,
+`<C-j>` goes back, and `<C-n>` opens the snippet list manually. TeX keeps
+`{ "snippets" }` in its prose source list for that manual menu, but its
+`auto_show` is false outside a TeX completion context, so words never pop.
 
-At the very top of the `nvim-lspconfig` `config = function()`, add:
+Normal-mode `<C-k>` in `lsp-config.lua` is guarded with
+`client:supports_method("textDocument/signatureHelp")`; otherwise Neovim warns
+"method is not supported by any server" in plain text/markdown buffers.
+
+### 4.3 `$CFG/lua/plugins/lsp-config.lua` — global blink capabilities
+
+At the very top of the `nvim-lspconfig` `config = function()`, set:
 
 ```lua
       vim.lsp.config('*', {
-        capabilities = require('cmp_nvim_cmp').default_capabilities(),
+        capabilities = require('blink.cmp').get_lsp_capabilities(),
       })
 ```
 
-Then **delete** the per-server `capabilities = require('cmp_nvim_cmp').default_capabilities(),`
-lines from the `texlab`, `arduino_language_server` and `clangd` blocks — they are
-now redundant.
+Then **delete** any per-server `capabilities = ...` lines from the `texlab`,
+`arduino_language_server` and `clangd` blocks — they are now redundant.
 
 Why: without `snippetSupport` the server never sends snippet syntax, so
 completions it provides arrive as flat text. Only those three servers had it
 before; `lua_ls`, `pylsp` and `rust-analyzer` did not. rustaceanvim merges
 `vim.lsp.config['*']` into its own server table, so this covers Rust too.
 
-Verify: `grep -c default_capabilities "$CFG/lua/plugins/lsp-config.lua"` must
-return **1**.
+Verify:
+
+```bash
+grep -c 'get_lsp_capabilities' "$CFG/lua/plugins/lsp-config.lua"  # expect 1
+grep -c 'cmp_nvim_cmp' "$CFG/lua/plugins/lsp-config.lua"        # expect 0
+```
 
 ---
 
@@ -403,13 +454,19 @@ return **1**.
 
 These are already correct; changing them regresses the setup.
 
-- `snippet.expand = function(args) luasnip.lsp_expand(args.body) end`
-- `preselect = cmp.PreselectMode.Item` (the top match is pre-highlighted on
-  open, so `<CR>` immediately accepts the best suggestion)
-- `view.docs.auto_open = true` (docs preview is wanted)
-- `<CR>` = `cmp.mapping.confirm({ select = true, behavior = ConfirmBehavior.Replace })`
-- Source order: `nvim_lsp`, `luasnip`, `buffer`, `path`
-- friendly-snippets lazy loading, including `exclude = { "latex", "tex" }`
+- `snippets = { preset = "luasnip" }` and LuaSnip's `<C-k>`/`<C-j>` keys.
+- `<Tab>`/`<S-Tab>`/`<C-k>` disabled in blink's keymap (Tab is indentation).
+- `completion.list.selection = { preselect = true, auto_insert = false }`.
+- `tex = tex_sources` / `plaintex = tex_sources`: do not relax this to a static
+  source list, or TeX prose starts popping again.
+- `markdown = markdown_sources`: in `[[` / `#` contexts it returns only
+  `lsp`, so the menu is notes/tags only. Elsewhere it returns `lsp` +
+  `snippets` for the manual `<C-n>` menu. Buffer words are excluded from
+  Markdown entirely.
+- `lsp.fallbacks = {}`: without it blink falls back to buffer words.
+- `menu.auto_show = auto_show`: keep the prose/code split; don't replace it with
+  `true` or plain prose starts popping.
+- friendly-snippets lazy loading, including `exclude = { "latex", "tex" }`.
 
 ---
 
@@ -422,14 +479,17 @@ applied correctly.
 
 ```bash
 for f in LuaSnip/arduino.lua LuaSnip/tex.lua LuaSnip/markdown.lua \
-         lua/plugins/Luasnip.lua lua/plugins/nvim_cmp.lua lua/plugins/lsp-config.lua; do
+         lua/plugins/Luasnip.lua lua/plugins/blink.lua lua/plugins/lsp-config.lua \
+         lua/plugins/obsidian.lua lua/obsidian_tasks.lua \
+         lua/config/blink_tex_labels.lua lua/config/picker_root.lua \
+         lua/config/vault_actions.lua; do
   timeout 25 nvim --headless -u NONE \
     -c "lua local ok,e=loadfile('$CFG/$f'); io.write((ok and 'OK   ' or 'ERR  ')..'$f'..'\n')" \
     -c 'qa!' 2>&1 | tail -1
 done
 ```
 
-Expect six lines of `OK`. Any `ERR` line names the file and the parse error.
+Expect eleven lines of `OK`. Any `ERR` line names the file and the parse error.
 
 ### 6.2 Loader produces no errors
 
@@ -495,11 +555,11 @@ cargo new /tmp/rustprobe && cd /tmp/rustprobe
 In Neovim on `src/main.rs`, inside `fn main() { ... }` on an empty line:
 
 1. type `pri`
-2. `<Tab>`   → completion menu opens; `print!(…)`, `println!(…)`, `print`, `println` present, and **no** `PartialEq` / `ParentDir` / `park_timeout_ms`
-3. `<Tab>`   → moves to the next item
-4. `<CR>`    → inserts `println!()` with the cursor inside the parentheses
-5. `<C-l>`   → cursor moves past `)`
-6. type `;`  → line is now `println!();`
+2. wait        → the menu opens automatically; `print!(…)`, `println!(…)`, `print`, `println` are at the top (blink is fuzzy, but prefix matches rank first)
+3. `<C-n>`     → moves to the next item
+4. `<CR>`      → inserts `println!()` with the cursor inside the parentheses
+5. `<Right>`   → cursor moves past `)`
+6. type `;`    → line is now `println!();`
 
 Assertions:
 - Step 2 must not show fuzzy junk.
@@ -519,12 +579,6 @@ In a `.tex` file:
 
 Also: type `mk`, `<C-k>` → `$$` with the cursor in the middle, and **nothing may
 happen when you type `mk` without `<C-k>`** (no autosnippets).
-
-### 6.6 `<C-l>` on other languages
-
-In Python or Lua, accept any completion that leaves you inside `()`, press
-`<C-l>`, and confirm the cursor lands after the `)`. For nested text like
-`foo(bar[baz])`, each press steps one closer.
 
 ---
 
@@ -614,7 +668,7 @@ Confirm with:
 cp /tmp/nvim-backup/arduino.lua       "$CFG/LuaSnip/arduino.lua"
 cp /tmp/nvim-backup/tex.lua           "$CFG/LuaSnip/tex.lua"
 cp /tmp/nvim-backup/Luasnip.lua       "$CFG/lua/plugins/Luasnip.lua"
-cp /tmp/nvim-backup/nvim_cmp.lua      "$CFG/lua/plugins/nvim_cmp.lua"
+cp /tmp/nvim-backup/blink.lua         "$CFG/lua/plugins/blink.lua"
 cp /tmp/nvim-backup/lsp-config.lua    "$CFG/lua/plugins/lsp-config.lua"
 ```
 
@@ -624,33 +678,31 @@ If the repo is under git, `git checkout -- nvim/.config/nvim` is equivalent.
 
 ## 9. Known limitations (do not try to "fix" these)
 
-1. **`println!` is ranked second behind `print!` for the input `pri`.**
-   Both are equal-scoring prefix matches; cmp breaks the tie by length. There is
-   no reordering that fixes this without breaking other cases. `recently_used`
-   promotes `println!` to first after the first accept, and typing `printl`
-   disambiguates immediately.
+1. **Blink's matcher is fuzzy.** Typing `pri` can still show unrelated
+   subsequence matches lower in the list; prefix matches rank first. Typing one
+   or two more characters is the fastest disambiguation.
 
 2. **rust-analyzer needs ~15–20s to attach on a cold start.** During that window
-   `<Tab>` only finds friendly-snippets entries, or nothing. This is not a bug.
+   completion only finds friendly-snippets entries, or nothing. This is not a bug.
 
-3. **`completeopt` is `menu,popup` at runtime**, not the
-   `menu,menuone,noinsert` written in the config. nvim-cmp never applies it
-   globally. Harmless because cmp draws its own view.
-
-4. **`<C-l>` steps one closer per press.** That is intentional; nesting takes
-   one press per level.
+3. **TeX completion is intentionally narrow.** Package arguments, prose and
+   math do not open the menu; only command names, environment names, label
+   definitions, citation arguments and reference arguments do. Snippets there
+   expand with `<C-k>`.
 
 ---
 
 ## 10. Definition of done
 
 - [ ] `nvim --version` is >= 0.12
-- [ ] All six config files report `OK` from `loadfile`
+- [ ] All eleven config files report `OK` from `loadfile`
 - [ ] `luasnip.log` gains no new errors on startup
 - [ ] tex has 0 autosnippets and 0 duplicate triggers
-- [ ] `pri` + `<Tab>` shows a clean menu (no `PartialEq`, `ParentDir`, `prefetch_*`)
-- [ ] `pri`/`<Tab>`/`<Tab>`/`<CR>`/`<C-l>`/`;` yields `println!();`
-- [ ] `<Tab>` never expands a snippet
+- [ ] typing `pri` automatically opens the menu with `print`/`println` at the top
+- [ ] `pri`/`<C-n>`/`<C-n>`/`<CR>`/`<Right>`/`;` yields `println!();`
+- [ ] `<Tab>` only inserts indentation and never expands a snippet
 - [ ] `<C-k>` walks snippet fields and exits on the last one
 - [ ] typing `mk` in a `.tex` file does nothing until `<C-k>`
-- [ ] `grep -c default_capabilities` on `lsp-config.lua` returns 1
+- [ ] TeX: `\fra` opens command completion, `\begin{fig` opens environment completion, `\label{fig` opens existing-label completion, `\cite{smi` opens citation completion, `\ref{fig` opens reference completion, `hello` does not
+- [ ] Obsidian: typing `[[` immediately lists existing notes only; accepting inserts a complete `[[Note]]` (no `[[]]`); `gf`/Enter follows it; `#` opens tags; prose does not pop
+- [ ] `grep -c get_lsp_capabilities` on `lsp-config.lua` returns 1
