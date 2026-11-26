@@ -16,11 +16,25 @@ export EDITOR='nvim'
 export VISUAL='nvim'
 
 # ============================================
-# Completions
+# Completions (Tab-driven by fzf-tab, fish-style menu)
 # ============================================
 FPATH="$(brew --prefix)/share/zsh/site-functions:${FPATH}"
+
 autoload -Uz compinit
-compinit
+mkdir -p "$HOME/.cache/zsh"
+if [[ -f "$HOME/.cache/zsh/zcompdump" ]]; then
+  compinit -d "$HOME/.cache/zsh/zcompdump" -C   # cached fast path
+else
+  compinit -d "$HOME/.cache/zsh/zcompdump"      # first build of the cache
+fi
+
+# fzf-tab must be sourced AFTER compinit
+source "$(brew --prefix)/opt/fzf-tab/share/fzf-tab/fzf-tab.zsh"
+
+# case-insensitive matching, like fish
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
+# keep the standard comp descriptors readable inside the fzf menu
+zstyle ':completion:*:descriptions' format '[%d]'
 
 # ============================================
 # Zsh options & history (Atuin takes over storage)
@@ -28,6 +42,11 @@ compinit
 setopt AUTO_CD               # cd by typing a directory name
 setopt CORRECT               # spelling correction for commands
 setopt SHARE_HISTORY         # share history between sessions
+setopt INTERACTIVE_COMMENTS  # allow comments in interactive commands
+setopt HIST_IGNORE_ALL_DUPS  # drop older duplicates, feed Atuin cleaner data
+setopt HIST_IGNORE_SPACE     # commands starting with a space stay out of history
+setopt HIST_REDUCE_BLANKS    # trim excess whitespace from history entries
+setopt RM_STAR_WAIT          # pause 10s before `rm *` can do damage
 
 # ============================================
 # Shell integrations
@@ -40,9 +59,33 @@ eval "$(fzf --zsh)"
 # Homebrew-managed binary (/opt/homebrew/bin/atuin) — no self-managed copy in PATH.
 eval "$(atuin init zsh)"
 
+# zsh-autosuggestions: fish-like ghost suggestions from history / completion
+source "$(brew --prefix)/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
+ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+
+# Smart Tab — fish-style: accept the grey suggestion when one is visible,
+# otherwise open the fzf-tab menu. Pressed twice: first accepts, second opens menu.
+# Must be bound AFTER autosuggestions + fzf-tab, BEFORE syntax-highlighting (below).
+_tab_smart() {
+  if [[ -n "$POSTDISPLAY" ]]; then
+    zle autosuggest-accept     # a ghost suggestion is showing -> take it
+  else
+    zle fzf-tab-complete       # no suggestion -> fuzzy completion menu
+  fi
+}
+zle -N _tab_smart
+bindkey '\t' _tab_smart
+
+# zsh-syntax-highlighting: colorize commands as you type.
+# Must be sourced LAST, after every other widget-binding tool above.
+source "$(brew --prefix)/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+
 # ============================================
 # fzf
 # ============================================
+# fzf — Tokyo Night (night), same palette as starship.toml & atuin theme.
+# fzf-tab inherits this, too, since it shells out to fzf with FZF_DEFAULT_OPTS.
 export FZF_DEFAULT_OPTS="
 --height 60%
 --layout=reverse
@@ -52,10 +95,10 @@ export FZF_DEFAULT_OPTS="
 --bind 'ctrl-/:toggle-preview'
 --bind 'ctrl-u:preview-page-up'
 --bind 'ctrl-d:preview-page-down'
---color=bg+:#313244,bg:#1e1e2e,spinner:#f5e0dc,hl:#f38ba8
---color=fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#f5e0dc
---color=marker:#f5e0dc,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8
---color=border:#89b4fa
+--color=bg+:#292e42,bg:#1a1b26,spinner:#e0af68,hl:#f7768e
+--color=fg:#a9b1d6,header:#f7768e,info:#bb9af7,pointer:#7aa2f7
+--color=marker:#7dcfff,fg+:#c0caf5,prompt:#bb9af7,hl+:#f7768e
+--color=border:#7aa2f7
 "
 
 if command -v fd &> /dev/null; then
@@ -87,7 +130,6 @@ alias gshow='git show $(git log --oneline | fzf | awk "{print \$1}")'
 alias glog='git log --oneline --graph --decorate | fzf --preview "git show --color=always {1}" --bind "enter:execute(git show {1} | less -R)"'
 
 # Interactive fzf helpers
-alias fh='eval $(history | fzf | sed "s/^[ ]*[0-9]*[ ]*//")'
 alias fkill='kill -9 $(ps aux | fzf -m | awk "{print \$2}")'
 
 # Docker helpers
@@ -100,6 +142,15 @@ alias cb='nocorrect cb'
 # ============================================
 # Functions
 # ============================================
+
+# Interactive history search over the atuin DB — the same SQLite + fuzzy engine
+# behind Ctrl+R and Up. The selection lands on the prompt line for editing
+# before running (old fzf version executed immediately; Ctrl+R still does that).
+fh() {
+  local sel
+  sel=$(atuin search "$@")
+  [[ -n "$sel" ]] && print -z "${sel#__atuin_accept__:}"
+}
 
 # Search file contents and open in editor
 fag() {
